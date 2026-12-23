@@ -8,6 +8,7 @@
  *   实测成功响应：{"success":true,"code":200,"message":"请求成功","data":{"fawValue":1,"point":1,"reachLimitTimes":false,"source":"FXH"}}
  *   实测已签响应：{"success":true,"code":200,"message":"请求成功","data":{"fawValue":null,"point":null,"reachLimitTimes":true,"source":"FXH"}}
  * - 积分：GET/POST /fxh-bff/app/membership/pointsSum (部分时期可能返回 404，已做非致命跳过)
+ *   实测响应：{"success":true,"code":200,"message":"请求成功","data":{"dealerPoints":0,"FTMSPoints":76,"totalPoints":776,"FTMSWillExpirePoints":0,"expireDate":"2026-12-31","dealerPointCounts":[]}}
  * - 鉴权请求头：Authorization: <raw token> 及 sessionKey: <raw token>（无 Bearer 前缀）
  *
  * Surge argument 格式（使用 | 分隔）：
@@ -221,8 +222,9 @@ function extractPoints(json) {
   if (!json || typeof json !== "object") return null;
   const d = json.data;
   if (d !== null && typeof d === "object") {
-    // 优先读取可能表示「当前可用/厂家积分」的字段，最后才兜底读取可能为累计值的 totalPoints/total
+    // 实测字段：FTMSPoints（厂家积分，与小程序 UI 一致）、dealerPoints（经销商积分）、totalPoints（累计总积分）
     const preferredFields = [
+      "FTMSPoints",
       "availablePoints",
       "currentPoints",
       "validPoints",
@@ -238,10 +240,20 @@ function extractPoints(json) {
       const key = preferredFields[i];
       if (d[key] !== undefined && d[key] !== null) {
         const num = toFiniteNumber(d[key]);
+        const dealerNum = toFiniteNumber(d.dealerPoints);
+        const willExpireNum = toFiniteNumber(d.FTMSWillExpirePoints);
+        const expireDate =
+          typeof d.expireDate === "string" && d.expireDate.trim() !== ""
+            ? d.expireDate.trim()
+            : "";
         return {
           value: num !== null ? num : d[key],
           num,
           field: key,
+          dealerPoints: dealerNum,
+          willExpirePoints: willExpireNum,
+          expireDate,
+          isFTMS: key === "FTMSPoints",
           isFallbackTotal: key === "totalPoints" || key === "total",
           rawKeys: Object.keys(d),
         };
@@ -255,6 +267,10 @@ function extractPoints(json) {
       value: num !== null ? num : d.trim(),
       num,
       field: "data",
+      dealerPoints: null,
+      willExpirePoints: null,
+      expireDate: "",
+      isFTMS: false,
       isFallbackTotal: false,
       rawKeys: [],
     };
@@ -294,6 +310,25 @@ function formatRewardText(reward, fallbackPointDiff, fallbackMsg) {
   return fallbackMsg || "签到成功";
 }
 
+function formatPointsSuffix(pointsInfo) {
+  if (!pointsInfo) return "";
+  const label = pointsInfo.isFTMS
+    ? "厂家积分"
+    : pointsInfo.isFallbackTotal
+    ? "接口总积分"
+    : "当前积分";
+  const parts = [`${label}：${pointsInfo.value}`];
+  if (pointsInfo.dealerPoints !== null) {
+    parts.push(`经销商：${pointsInfo.dealerPoints}`);
+  }
+  let text = `｜${parts.join("，")}`;
+  if (pointsInfo.willExpirePoints !== null && pointsInfo.willExpirePoints > 0) {
+    const datePart = pointsInfo.expireDate ? `，${pointsInfo.expireDate}` : "";
+    text += `（即将过期 ${pointsInfo.willExpirePoints}${datePart}）`;
+  }
+  return text;
+}
+
 async function queryPoints(headers, stageLabel) {
   const url = `${BASE_URL}${POINTS_PATH}`;
   const tag = stageLabel ? `(${stageLabel})` : "";
@@ -323,7 +358,9 @@ async function queryPoints(headers, stageLabel) {
       const parsed = extractPoints(json);
       if (parsed) {
         console.log(
-          `[${SCRIPT_NAME}] 积分字段${tag}：${parsed.field}=${parsed.value}（全部键：${parsed.rawKeys.join(", ") || "无"}）`
+          `[${SCRIPT_NAME}] 积分字段${tag}：${parsed.field}=${parsed.value}` +
+            (parsed.dealerPoints !== null ? `，dealerPoints=${parsed.dealerPoints}` : "") +
+            `（全部键：${parsed.rawKeys.join(", ") || "无"}）`
         );
       }
       return parsed;
@@ -334,12 +371,6 @@ async function queryPoints(headers, stageLabel) {
     console.log(`[${SCRIPT_NAME}] 积分查询${tag}异常（已忽略）：${err}`);
     return null;
   }
-}
-
-function formatPointsSuffix(pointsInfo) {
-  if (!pointsInfo) return "";
-  const label = pointsInfo.isFallbackTotal ? "接口总积分" : "当前积分";
-  return `，${label}：${pointsInfo.value}`;
 }
 
 async function handleAutoCheckin(cfg) {
