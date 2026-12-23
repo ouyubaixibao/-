@@ -32,6 +32,7 @@ const DEFAULT_REFERER =
   "https://servicewechat.com/wxdc0171c19d8ff575/0/page-frame.html";
 
 const STORE_KEY = "faw_toyota_fxh_credentials_v1";
+const CAPTURE_NOTIFY_COOLDOWN_MS = 5 * 60 * 1000; // 5 分钟内不重复弹抓取通知
 
 const ALREADY_SIGNED_RE = /已签|已经签|签到过|重复|already/i;
 const TOKEN_EXPIRED_RE = /登录|token|未授权|失效|过期|重新|401/i;
@@ -116,6 +117,15 @@ function shortText(val, maxLen) {
   return str.length > limit ? str.slice(0, limit) + "..." : str;
 }
 
+function toFiniteNumber(val) {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val === "string" && val.trim() !== "") {
+    const n = Number(val.trim());
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
 function httpRequest(method, options) {
   return new Promise((resolve, reject) => {
     const fn = method.toUpperCase() === "GET" ? $httpClient.get : $httpClient.post;
@@ -154,28 +164,42 @@ function handleCapture(cfg) {
   }
 
   const prev = loadStore();
+  const nextAuth = authorization || prev.authorization || token;
+  // 仅在请求显式携带 sessionKey 时才覆盖，避免无 sessionKey 的并发请求把已有值覆盖掉
+  const nextSessionKey = sessionKey || prev.sessionKey || nextAuth;
+  const authChanged = prev.authorization !== nextAuth;
+
+  const nowMs = Date.now();
+  const lastNotifyMs = Number(prev.lastCaptureNotifyAt) || 0;
+  const inCooldown = nowMs - lastNotifyMs < CAPTURE_NOTIFY_COOLDOWN_MS;
+  const shouldNotify = authChanged && !inCooldown;
+
   const next = {
-    authorization: authorization || token,
-    sessionKey: sessionKey || authorization || token,
+    authorization: nextAuth,
+    sessionKey: nextSessionKey,
     userAgent: userAgent || prev.userAgent || DEFAULT_UA,
     referer: referer || prev.referer || DEFAULT_REFERER,
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(nowMs).toISOString(),
+    lastCaptureNotifyAt: shouldNotify ? nowMs : lastNotifyMs,
   };
-
-  const changed =
-    prev.authorization !== next.authorization || prev.sessionKey !== next.sessionKey;
 
   saveStore(next);
 
-  if (changed) {
-    console.log(`[${SCRIPT_NAME}] 凭证已更新（来源：${$request.url || "fxh.ftms.com.cn"}）`);
+  if (shouldNotify) {
+    console.log(
+      `[${SCRIPT_NAME}] Authorization 已更新并通知（来源：${$request.url || "fxh.ftms.com.cn"}）`
+    );
     notify(
       cfg,
       "Token 抓取成功",
       "已保存最新丰享汇登录凭证，后续将按定时任务自动签到。"
     );
+  } else if (authChanged && inCooldown) {
+    console.log(
+      `[${SCRIPT_NAME}] Authorization 已更新（处于 5 分钟通知冷却期内，跳过重复弹窗）`
+    );
   } else {
-    console.log(`[${SCRIPT_NAME}] 凭证未变化，已跳过重复通知`);
+    console.log(`[${SCRIPT_NAME}] Authorization 未变化，跳过重复通知`);
   }
 
   $done({});
@@ -195,20 +219,77 @@ function extractPoints(json) {
   if (!json || typeof json !== "object") return null;
   const d = json.data;
   if (d !== null && typeof d === "object") {
-    if (d.totalPoints !== undefined && d.totalPoints !== null) return d.totalPoints;
-    if (d.pointsSum !== undefined && d.pointsSum !== null) return d.pointsSum;
-    if (d.points !== undefined && d.points !== null) return d.points;
-    if (d.total !== undefined && d.total !== null) return d.total;
+    // 优先读取可能表示「当前可用/厂家积分」的字段，最后才兜底读取可能为累计值的 totalPoints/total
+    const preferredFields = [
+      "availablePoints",
+      "currentPoints",
+      "validPoints",
+      "oemPoints",
+      "factoryPoints",
+      "usablePoints",
+      "points",
+      "pointsSum",
+      "totalPoints",
+      "total",
+    ];
+    for (let i = 0; i < preferredFields.length; i++) {
+      const key = preferredFields[i];
+      if (d[key] !== undefined && d[key] !== null) {
+        const num = toFiniteNumber(d[key]);
+        return {
+          value: num !== null ? num : d[key],
+          num,
+          field: key,
+          isFallbackTotal: key === "totalPoints" || key === "total",
+          rawKeys: Object.keys(d),
+        };
+      }
+    }
     return null;
   }
   if (typeof d === "number" || (typeof d === "string" && d.trim() !== "")) {
-    return d;
+    const num = toFiniteNumber(d);
+    return {
+      value: num !== null ? num : d.trim(),
+      num,
+      field: "data",
+      isFallbackTotal: false,
+      rawKeys: [],
+    };
   }
   return null;
 }
 
-async function queryPoints(headers) {
+function extractEarnedPoints(signInJson) {
+  if (!signInJson || typeof signInJson !== "object") return null;
+  const d = signInJson.data;
+  if (!d || typeof d !== "object") return null;
+  const candidateFields = [
+    "points",
+    "score",
+    "rewardPoints",
+    "signPoints",
+    "addPoints",
+    "gainPoints",
+    "integral",
+    "changePoints",
+    "getPoints",
+  ];
+  for (let i = 0; i < candidateFields.length; i++) {
+    const key = candidateFields[i];
+    if (d[key] !== undefined && d[key] !== null) {
+      const n = toFiniteNumber(d[key]);
+      if (n !== null && n > 0) {
+        return { value: n, field: key };
+      }
+    }
+  }
+  return null;
+}
+
+async function queryPoints(headers, stageLabel) {
   const url = `${BASE_URL}${POINTS_PATH}`;
+  const tag = stageLabel ? `(${stageLabel})` : "";
   // 开源脚本中存在 GET 与 POST 两种调用记录，且服务端可能返回 404（非致命）
   try {
     let res = await httpRequest("GET", {
@@ -217,29 +298,41 @@ async function queryPoints(headers) {
       timeout: 10,
     });
     if (res.status === 405 || res.status === 404) {
-      const postRes = await httpRequest("POST", {
+      res = await httpRequest("POST", {
         url,
         headers,
         body: JSON.stringify({}),
         timeout: 10,
       });
-      res = postRes;
     }
     if (res.status !== 200) {
-      console.log(`[${SCRIPT_NAME}] 积分查询跳过（HTTP ${res.status}）`);
+      console.log(`[${SCRIPT_NAME}] 积分查询${tag}跳过（HTTP ${res.status}）`);
       return null;
     }
+    console.log(`[${SCRIPT_NAME}] 积分查询${tag}原始响应：${shortText(res.body, 400)}`);
     const json = safeJsonParse(res.body);
     if (!json) return null;
     if (Number(json.code) === 200 || json.success === true) {
-      return extractPoints(json);
+      const parsed = extractPoints(json);
+      if (parsed) {
+        console.log(
+          `[${SCRIPT_NAME}] 积分字段${tag}：${parsed.field}=${parsed.value}（全部键：${parsed.rawKeys.join(", ") || "无"}）`
+        );
+      }
+      return parsed;
     }
-    console.log(`[${SCRIPT_NAME}] 积分查询返回非成功：${shortText(json)}`);
+    console.log(`[${SCRIPT_NAME}] 积分查询${tag}返回非成功：${shortText(json)}`);
     return null;
   } catch (err) {
-    console.log(`[${SCRIPT_NAME}] 积分查询异常（已忽略）：${err}`);
+    console.log(`[${SCRIPT_NAME}] 积分查询${tag}异常（已忽略）：${err}`);
     return null;
   }
+}
+
+function formatPointsSuffix(pointsInfo) {
+  if (!pointsInfo) return "";
+  const label = pointsInfo.isFallbackTotal ? "接口总积分" : "当前积分";
+  return `，${label}：${pointsInfo.value}`;
 }
 
 async function handleAutoCheckin(cfg) {
@@ -266,6 +359,9 @@ async function handleAutoCheckin(cfg) {
   const headers = buildHeaders(creds);
 
   try {
+    // 签到前查询一次积分，用于计算本次签到实际增加分值
+    const beforePts = await queryPoints(headers, "签到前");
+
     const res = await httpRequest("POST", {
       url: `${BASE_URL}${SIGN_IN_PATH}`,
       headers,
@@ -273,7 +369,7 @@ async function handleAutoCheckin(cfg) {
       timeout: 20,
     });
 
-    console.log(`[${SCRIPT_NAME}] 签到 HTTP ${res.status}，响应：${shortText(res.body, 300)}`);
+    console.log(`[${SCRIPT_NAME}] 签到 HTTP ${res.status}，原始响应：${shortText(res.body, 400)}`);
 
     if (res.status === 401 || res.status === 403) {
       notify(
@@ -304,8 +400,8 @@ async function handleAutoCheckin(cfg) {
     const reachLimit = Boolean(json.data && json.data.reachLimitTimes);
 
     if (isOk) {
-      const points = await queryPoints(headers);
-      const pointsSuffix = points !== null ? `，当前积分：${points}` : "";
+      const afterPts = (await queryPoints(headers, "签到后")) || beforePts;
+      const pointsSuffix = formatPointsSuffix(afterPts);
 
       if (reachLimit || ALREADY_SIGNED_RE.test(msg)) {
         const text = `今日已签到${pointsSuffix}`;
@@ -314,7 +410,27 @@ async function handleAutoCheckin(cfg) {
           notify(cfg, "今日已签到", text);
         }
       } else {
-        const text = `${msg || "签到成功"}${pointsSuffix}`;
+        let earned = null;
+        const fromResp = extractEarnedPoints(json);
+        if (fromResp) {
+          earned = fromResp.value;
+          console.log(`[${SCRIPT_NAME}] 签到奖励来自响应字段 ${fromResp.field}=${earned}`);
+        } else if (
+          beforePts &&
+          afterPts &&
+          beforePts.field === afterPts.field &&
+          beforePts.num !== null &&
+          afterPts.num !== null &&
+          afterPts.num > beforePts.num
+        ) {
+          earned = afterPts.num - beforePts.num;
+          console.log(
+            `[${SCRIPT_NAME}] 签到奖励来自前后差值：${afterPts.num} - ${beforePts.num} = ${earned}`
+          );
+        }
+
+        const headText = earned !== null ? `今日签到 +${earned} 分` : msg || "签到成功";
+        const text = `${headText}${pointsSuffix}`;
         console.log(`[${SCRIPT_NAME}] ${text}`);
         notify(cfg, "签到成功", text);
       }
@@ -323,9 +439,8 @@ async function handleAutoCheckin(cfg) {
     }
 
     if (ALREADY_SIGNED_RE.test(msg)) {
-      const points = await queryPoints(headers);
-      const pointsSuffix = points !== null ? `，当前积分：${points}` : "";
-      const text = `${msg || "今日已签到"}${pointsSuffix}`;
+      const afterPts = (await queryPoints(headers, "已签查询")) || beforePts;
+      const text = `${msg || "今日已签到"}${formatPointsSuffix(afterPts)}`;
       console.log(`[${SCRIPT_NAME}] ${text}`);
       if (cfg.notifyOnAlreadySigned) {
         notify(cfg, "今日已签到", text);
