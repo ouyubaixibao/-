@@ -2,9 +2,11 @@
  * 一汽丰田丰享汇签到 (Surge 脚本)
  * 适用范围：一汽丰田丰享汇微信小程序 (AppID: wxdc0171c19d8ff575)
  *
- * 接口参考（均来自公开开源仓库，无额外签名/加密）：
+ * 接口参考（均来自公开开源仓库及实测抓包，无额外签名/加密）：
  * - 域名：https://fxh.ftms.com.cn
  * - 签到：POST /fxh-bff/app/membership/signIn   (JSON body: {})
+ *   实测成功响应：{"success":true,"code":200,"message":"请求成功","data":{"fawValue":1,"point":1,"reachLimitTimes":false,"source":"FXH"}}
+ *   实测已签响应：{"success":true,"code":200,"message":"请求成功","data":{"fawValue":null,"point":null,"reachLimitTimes":true,"source":"FXH"}}
  * - 积分：GET/POST /fxh-bff/app/membership/pointsSum (部分时期可能返回 404，已做非致命跳过)
  * - 鉴权请求头：Authorization: <raw token> 及 sessionKey: <raw token>（无 Bearer 前缀）
  *
@@ -260,31 +262,36 @@ function extractPoints(json) {
   return null;
 }
 
-function extractEarnedPoints(signInJson) {
-  if (!signInJson || typeof signInJson !== "object") return null;
-  const d = signInJson.data;
-  if (!d || typeof d !== "object") return null;
-  const candidateFields = [
-    "points",
-    "score",
-    "rewardPoints",
-    "signPoints",
-    "addPoints",
-    "gainPoints",
-    "integral",
-    "changePoints",
-    "getPoints",
-  ];
-  for (let i = 0; i < candidateFields.length; i++) {
-    const key = candidateFields[i];
-    if (d[key] !== undefined && d[key] !== null) {
-      const n = toFiniteNumber(d[key]);
-      if (n !== null && n > 0) {
-        return { value: n, field: key };
-      }
-    }
+function extractSignInReward(signInJson) {
+  if (!signInJson || typeof signInJson !== "object") {
+    return { point: null, fawValue: null };
   }
-  return null;
+  const d = signInJson.data;
+  if (!d || typeof d !== "object") {
+    return { point: null, fawValue: null };
+  }
+  const point = toFiniteNumber(d.point);
+  const fawValue = toFiniteNumber(d.fawValue);
+  return {
+    point: point !== null && point > 0 ? point : null,
+    fawValue: fawValue !== null && fawValue > 0 ? fawValue : null,
+  };
+}
+
+function formatRewardText(reward, fallbackPointDiff, fallbackMsg) {
+  const parts = [];
+  if (reward.point !== null) {
+    parts.push(`+${reward.point} 积分`);
+  } else if (fallbackPointDiff !== null) {
+    parts.push(`+${fallbackPointDiff} 积分`);
+  }
+  if (reward.fawValue !== null) {
+    parts.push(`+${reward.fawValue} 丰享值`);
+  }
+  if (parts.length > 0) {
+    return `今日签到 ${parts.join("，")}`;
+  }
+  return fallbackMsg || "签到成功";
 }
 
 async function queryPoints(headers, stageLabel) {
@@ -359,7 +366,7 @@ async function handleAutoCheckin(cfg) {
   const headers = buildHeaders(creds);
 
   try {
-    // 签到前查询一次积分，用于计算本次签到实际增加分值
+    // 签到前查询一次积分，用于兜底计算差值并打印原始字段
     const beforePts = await queryPoints(headers, "签到前");
 
     const res = await httpRequest("POST", {
@@ -410,12 +417,10 @@ async function handleAutoCheckin(cfg) {
           notify(cfg, "今日已签到", text);
         }
       } else {
-        let earned = null;
-        const fromResp = extractEarnedPoints(json);
-        if (fromResp) {
-          earned = fromResp.value;
-          console.log(`[${SCRIPT_NAME}] 签到奖励来自响应字段 ${fromResp.field}=${earned}`);
-        } else if (
+        const reward = extractSignInReward(json);
+        let fallbackPointDiff = null;
+        if (
+          reward.point === null &&
           beforePts &&
           afterPts &&
           beforePts.field === afterPts.field &&
@@ -423,13 +428,13 @@ async function handleAutoCheckin(cfg) {
           afterPts.num !== null &&
           afterPts.num > beforePts.num
         ) {
-          earned = afterPts.num - beforePts.num;
+          fallbackPointDiff = afterPts.num - beforePts.num;
           console.log(
-            `[${SCRIPT_NAME}] 签到奖励来自前后差值：${afterPts.num} - ${beforePts.num} = ${earned}`
+            `[${SCRIPT_NAME}] 签到奖励来自前后差值：${afterPts.num} - ${beforePts.num} = ${fallbackPointDiff}`
           );
         }
 
-        const headText = earned !== null ? `今日签到 +${earned} 分` : msg || "签到成功";
+        const headText = formatRewardText(reward, fallbackPointDiff, msg || "签到成功");
         const text = `${headText}${pointsSuffix}`;
         console.log(`[${SCRIPT_NAME}] ${text}`);
         notify(cfg, "签到成功", text);
