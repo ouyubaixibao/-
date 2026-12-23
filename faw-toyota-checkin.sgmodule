@@ -1,0 +1,8 @@
+#!name=一汽丰田丰享汇签到
+#!desc=自动抓取或手动填写 Authorization/sessionKey（一汽丰田丰享汇微信小程序），每日定时自动签到并尝试查询积分；无面板，支持自动签到、凭证抓取、失败通知与 Token 失效提醒。
+#!system=ios
+[Script]
+一汽丰田自动签到 = type=cron,cronexp="0 8 * * *",wake-system=true,script-path=https://raw.githubusercontent.com/ouyubaixibao/-/main/faw-toyota-checkin.js,timeout=60,script-update-interval=86400,argument="auto|true|true|0 8 * * *|填写Authorization(留空则用抓取)|填写sessionKey(留空则同Authorization)"
+一汽丰田抓取Token = type=http-request,pattern=^https://fxh.ftms.com.cn/fxh-bff/,requires-body=false,script-path=https://raw.githubusercontent.com/ouyubaixibao/-/main/faw-toyota-checkin.js,timeout=10,script-update-interval=86400,argument="capture|true|true|0 8 * * *|填写Authorization(留空则用抓取)|填写sessionKey(留空则同Authorization)"
+[MITM]
+hostname = %APPEND% fxh.ftms.com.cn
