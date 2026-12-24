@@ -24,3 +24,9 @@
 
 - Surge 模块导入链接：https://raw.githubusercontent.com/ouyubaixibao/Surge/main/genshin-checkin.sgmodule
 - 脚本地址：https://raw.githubusercontent.com/ouyubaixibao/Surge/main/genshin-checkin.js
+
+### 火影忍者福利站（QQ 区）签到
+自动抓取火影忍者 QQ 小程序福利站凭证，每日定时完成签到并领取今日签到情报积分，推送具体礼包与积分明细（含 5 分钟抓包去重冷却与凭证失效提醒）。
+
+- Surge 模块导入链接：https://raw.githubusercontent.com/ouyubaixibao/Surge/main/naruto-checkin.sgmodule
+- 脚本地址：https://raw.githubusercontent.com/ouyubaixibao/Surge/main/naruto-checkin.js
