@@ -1,46 +1,30 @@
 #!name=肯德基去广告
 #!desc=基于 iOS 肯德基 App v6.41.0 实机抓包构建：拦截开屏、弹窗、信息流、点餐页及促销广告，保留底部导航、首页入口图标与点餐/支付功能。采用 Map Local 返回空 JSON（200），避免 reject 触发 ordering/ad 无限重试。
+
 [Rule]
-广告追踪与日志上报（不挂起连接，避免重试风暴）
 DOMAIN,adttrackingprd.hwwt8.com,REJECT-NO-DROP
 DOMAIN,trackingprd.hwwt8.com,REJECT-NO-DROP
 DOMAIN,bs2.yumchina.com,REJECT-NO-DROP
+
 [Map Local]
---- dynamicad.kfc.com.cn 动态广告接口 ---
-开屏广告
-^https://dynamicad.kfc.com.cn/api/app/newad/bootStrap(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-弹窗广告（含优惠券/AI 弹窗）
-^https://dynamicad.kfc.com.cn/api/app/newad/newpop(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-首页信息流广告
-^https://dynamicad.kfc.com.cn/api/app/newad/newFeeds(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-推荐/促销专区广告
-^https://dynamicad.kfc.com.cn/api/app/newad/promotionzone(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-附近门店广告
-^https://dynamicad.kfc.com.cn/api/app/nearbyStoreAds(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-角标/红点推广
-^https://dynamicad.kfc.com.cn/api/app/newad/badge(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-会员中心广告/横幅
-^https://dynamicad.kfc.com.cn/api/app/newad/memberCenter(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-通用广告位加载
-^https://dynamicad.kfc.com.cn/api/app/newad(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-点餐页广告（必须返回 200 JSON，禁止直接 reject 以免触发无限重试）
-^https://dynamicad.kfc.com.cn/api/ordering/ad(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-AI 图片推广配置
-^https://dynamicad.kfc.com.cn/api/data/query/aiImage(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
---- res.kfc.com.cn 静态广告 JSON（含经典规则兼容 + 6.41.0 新增） ---
-^https://res.kfc.com.cn/CRM/kfcad/apphome5/apphome data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-^https://res.kfc.com.cn/CRM/kfcad/apphome6/..json(?.)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-^https://res.kfc.com.cn/CRM/kfcad/custom_v2/wxapp data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-新版开屏 / 弹窗 / 信息流 / 促销专区 RN 静态配置
-^https://res.kfc.com.cn/CRM/kfcad/bootStrap/rn/..json(?.)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-^https://res.kfc.com.cn/CRM/kfcad/media_pop/kfcp/rn/..json(?.)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-^https://res.kfc.com.cn/CRM/kfcad/newFeeds/KFC/rn/..json(?.)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-^https://res.kfc.com.cn/CRM/kfcad/promotionZone/KFC/rn/..json(?.)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
---- abplatform.yumchina.com 广告分流 ---
-^https://abplatform.yumchina.com/abtestplatform/api/abtest/kfc/adRouter(?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
-[URL Rewrite]
-可选：静态广告素材（webp/jpg/png/gif/json）。由于部分小尺寸 UI 图标也位于 sares.kfc.com.cn/uatfile/ad/ 下，
-默认不开启整路径拦截；如确认不影响图标且想进一步省流量，可取消注释并在 [MITM] 追加 sares.kfc.com.cn
-^https://sares.kfc.com.cn/uatfile/ad/..(jpg|jpeg|webp|png|gif)(?.)?$ - reject-img
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/newad\/bootStrap(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/newad\/newpop(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/newad\/newFeeds(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/newad\/promotionzone(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/nearbyStoreAds(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/newad\/badge(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/newad\/memberCenter(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/app\/newad(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/ordering\/ad(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/dynamicad\.kfc\.com\.cn\/api\/data\/query\/aiImage(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/res\.kfc\.com\.cn\/CRM\/kfcad\/apphome5\/apphome data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/res\.kfc\.com\.cn\/CRM\/kfcad\/apphome6\/.*\.json(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/res\.kfc\.com\.cn\/CRM\/kfcad\/custom_v2\/wxapp data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/res\.kfc\.com\.cn\/CRM\/kfcad\/bootStrap\/rn\/.*\.json(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/res\.kfc\.com\.cn\/CRM\/kfcad\/media_pop\/kfcp\/rn\/.*\.json(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/res\.kfc\.com\.cn\/CRM\/kfcad\/newFeeds\/KFC\/rn\/.*\.json(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/res\.kfc\.com\.cn\/CRM\/kfcad\/promotionZone\/KFC\/rn\/.*\.json(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+^https:\/\/abplatform\.yumchina\.com\/abtestplatform\/api\/abtest\/kfc\/adRouter(\?.*)?$ data-type=text data="{}" status-code=200 header="Content-Type: application/json"
+
 [MITM]
 hostname = %APPEND% dynamicad.kfc.com.cn, res.kfc.com.cn, abplatform.yumchina.com
